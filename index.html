@@ -1,0 +1,706 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>超擬真 3D 光影切水果遊戲 - 5大極限關卡</title>
+    <style>
+        body {
+            margin: 0;
+            padding: 0;
+            background: #080302;
+            color: #fff;
+            font-family: 'PingFang TC', 'Microsoft JhengHei', sans-serif;
+            overflow: hidden;
+            user-select: none;
+            -webkit-user-select: none;
+        }
+
+        #game-container {
+            position: relative;
+            width: 100vw;
+            height: 100vh;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+        }
+
+        canvas {
+            background: radial-gradient(circle at center, #241310 0%, #050201 100%);
+            box-shadow: inset 0 0 120px rgba(0,0,0,0.95), 0 0 50px rgba(0,0,0,0.9);
+            cursor: crosshair;
+        }
+
+        /* UI 儀表板 */
+        .ui-element {
+            position: absolute;
+            font-weight: 900;
+            text-shadow: 0 2px 8px rgba(0,0,0,0.9), 0 4px 15px rgba(0,0,0,0.6);
+            pointer-events: none;
+            z-index: 5;
+            letter-spacing: 1px;
+        }
+
+        #score-board { top: 25px; left: 35px; color: #4caf50; font-size: 28px; }
+        #timer-board { top: 25px; right: 35px; color: #ffeb3b; font-size: 28px; }
+        #level-board { top: 25px; left: 50%; transform: translateX(-50%); color: #00e5ff; font-size: 34px; text-align: center;}
+        #status-board { top: 80px; left: 50%; transform: translateX(-50%); color: #ff9100; font-size: 16px; text-align: center; line-height: 1.6; }
+
+        /* 遮罩面板 */
+        .overlay {
+            position: absolute;
+            top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(5, 2, 1, 0.93);
+            backdrop-filter: blur(10px);
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            z-index: 10;
+            transition: all 0.4s ease;
+        }
+
+        .overlay.hidden { display: none; }
+        .overlay h1 { font-size: 56px; margin-bottom: 15px; text-align: center; font-weight: 900; text-shadow: 0 0 25px rgba(255,255,255,0.15); }
+        .overlay p { font-size: 19px; margin-bottom: 35px; color: #b0bec5; text-align: center; max-width: 80%; line-height: 1.8; }
+
+        .btn {
+            padding: 16px 55px;
+            font-size: 22px;
+            font-weight: bold;
+            background: linear-gradient(135deg, #ff1744 0%, #b71c1c 100%);
+            color: white;
+            border: none;
+            border-radius: 40px;
+            cursor: pointer;
+            box-shadow: 0 6px 20px rgba(183, 28, 28, 0.4), inset 0 2px 4px rgba(255,255,255,0.3);
+            transition: all 0.2s ease;
+        }
+        .btn:hover { background: linear-gradient(135deg, #ff4569 0%, #ff1744 100%); transform: scale(1.05); box-shadow: 0 8px 25px rgba(213, 0, 0, 0.6); }
+        .btn:active { transform: scale(0.95); }
+        
+        #game-over-title { color: #ff1744; text-shadow: 0 0 25px rgba(255,23,68,0.4); }
+        #win-title { color: #00e676; text-shadow: 0 0 25px rgba(0,230,118,0.4); }
+    </style>
+</head>
+<body>
+
+    <div id="game-container">
+        <canvas id="gameCanvas"></canvas>
+
+        <div id="score-board" class="ui-element">SCORE: 0</div>
+        <div id="level-board" class="ui-element">關卡 1</div>
+        <div id="status-board" class="ui-element">
+            過關目標: 12 分<br>
+            本關剩餘水果: 0
+        </div>
+        <div id="timer-board" class="ui-element">TIME: 45s</div>
+
+        <div id="start-overlay" class="overlay">
+            <h1 style="color: #ff9100; text-shadow: 0 0 25px rgba(255,145,0,0.35);">🍉 擬真雕琢切水果 💣</h1>
+            <p>使用滑鼠或手指劃過水果。水果與炸彈皆採用高階 Canvas 圖樣雕琢技術！<br>隨著關卡推進，水果與炸彈數量都會急遽增加，請在時限內達成目標分數。</p>
+            <button class="btn" onclick="startGame()">開始考驗</button>
+        </div>
+
+        <div id="game-over-overlay" class="overlay hidden">
+            <h1 id="game-over-title">GAME OVER</h1>
+            <p id="game-over-reason">你踩到炸彈了！</p>
+            <button class="btn" onclick="restartGame()">重新挑戰</button>
+        </div>
+
+        <div id="next-level-overlay" class="overlay hidden">
+            <h1 style="color: #00e5ff; text-shadow: 0 0 20px rgba(0,229,255,0.3);">成功通關！</h1>
+            <p id="next-level-desc">即將進入下一關...</p>
+            <button class="btn" onclick="startNextLevel()">進入下一關</button>
+        </div>
+
+        <div id="win-overlay" class="overlay hidden">
+            <h1 id="win-title">🎉 傳奇切水果大師 🎉</h1>
+            <p>太強了！你成功征服了全部 5 個關卡，完美躲過所有密集炸彈！</p>
+            <button class="btn" onclick="restartGame()">再玩一次</button>
+        </div>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+
+        function resizeCanvas() {
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+        }
+        window.addEventListener('resize', resizeCanvas);
+        resizeCanvas();
+
+        // 遊戲主控變數
+        let score = 0;
+        let currentLevel = 1;
+        let timeLeft = 45;
+        let gameActive = false;
+        let timerId;
+        let spawnTimerId;
+
+        // 5大關卡配置：水果與炸彈數量「每關同步暴增」
+        const levelSettings = {
+            1: { targetScore: 12, totalFruits: 15, totalBombs: 3,  spawnInterval: 1200, speedMin: 12, speedMax: 15 },
+            2: { targetScore: 25, totalFruits: 30, totalBombs: 8,  spawnInterval: 1000, speedMin: 13, speedMax: 16 },
+            3: { targetScore: 45, totalFruits: 50, totalBombs: 16, spawnInterval: 800,  speedMin: 14, speedMax: 17 },
+            4: { targetScore: 65, totalFruits: 70, totalBombs: 26, spawnInterval: 650,  speedMin: 15, speedMax: 19 },
+            5: { targetScore: 90, totalFruits: 95, totalBombs: 40, spawnInterval: 500,  speedMin: 16, speedMax: 21 }
+        };
+
+        let spawnQueue = []; 
+        let activeItems = [];
+        let juiceParticles = [];
+        let bladeTrails = [];
+        let fruitsLeftInLevel = 0;
+
+        // 刀光控制
+        let isSlicing = false;
+        let lastX = 0, lastY = 0;
+
+        function getMousePos(e) {
+            const rect = canvas.getBoundingClientRect();
+            const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+            const clientY = e.touches ? e.touches[0].clientY : e.clientY;
+            return { x: clientX - rect.left, y: clientY - rect.top };
+        }
+
+        const startSlice = (e) => { isSlicing = true; const pos = getMousePos(e); lastX = pos.x; lastY = pos.y; };
+        window.addEventListener('mousedown', startSlice);
+        window.addEventListener('touchstart', startSlice);
+        window.addEventListener('mouseup', () => isSlicing = false);
+        window.addEventListener('touchend', () => isSlicing = false);
+        window.addEventListener('mousemove', handleMove);
+        window.addEventListener('touchmove', handleMove);
+
+        function handleMove(e) {
+            if (!isSlicing || !gameActive) return;
+            const pos = getMousePos(e);
+            bladeTrails.push({ x: pos.x, y: pos.y, age: 0 });
+            if (bladeTrails.length > 12) bladeTrails.shift();
+            checkSliceCollision(lastX, lastY, pos.x, pos.y);
+            lastX = pos.x; lastY = pos.y;
+        }
+
+        function initLevelQueue() {
+            const config = levelSettings[currentLevel];
+            spawnQueue = [];
+            fruitsLeftInLevel = config.totalFruits;
+
+            for (let i = 0; i < config.totalFruits; i++) {
+                spawnQueue.push({ isBomb: false, typeIndex: Math.floor(Math.random() * 4) }); // 0:西瓜, 1:柳橙, 2:蘋果, 3:香蕉
+            }
+            for (let i = 0; i < config.totalBombs; i++) {
+                spawnQueue.push({ isBomb: true, typeIndex: -1 });
+            }
+            // 隨機洗牌
+            for (let i = spawnQueue.length - 1; i > 0; i--) {
+                const j = Math.floor(Math.random() * (i + 1));
+                [spawnQueue[i], spawnQueue[j]] = [spawnQueue[j], spawnQueue[i]];
+            }
+        }
+
+        // 擬真物件繪製與物理類別
+        class GameObject {
+            constructor(spawnInfo) {
+                this.isBomb = spawnInfo.isBomb;
+                this.typeIndex = spawnInfo.typeIndex; // 0:西瓜, 1:柳橙, 2:蘋果, 3:香蕉
+                this.radius = this.isBomb ? 28 : [38, 26, 28, 25][this.typeIndex];
+                
+                this.x = Math.random() * (canvas.width * 0.6) + (canvas.width * 0.2);
+                this.y = canvas.height + this.radius;
+
+                const config = levelSettings[currentLevel];
+                this.speedY = -(Math.random() * (config.speedMax - config.speedMin) + config.speedMin);
+                this.speedX = (Math.random() - 0.5) * 4.5;
+
+                this.gravity = 0.23;
+                this.sliced = false;
+                this.sliceAngle = 0;
+                this.rotation = Math.random() * Math.PI * 2;
+                this.rotationSpeed = (Math.random() - 0.5) * 0.06;
+                this.bombPulse = 0; 
+            }
+
+            update() {
+                this.speedY += this.gravity;
+                this.x += this.speedX;
+                this.y += this.speedY;
+                this.rotation += this.rotationSpeed;
+                if (this.isBomb) this.bombPulse += 0.2;
+            }
+
+            draw() {
+                ctx.save();
+                ctx.translate(this.x, this.y);
+                ctx.rotate(this.rotation);
+
+                // 全局立體陰影
+                ctx.shadowBlur = 18;
+                ctx.shadowColor = 'rgba(0, 0, 0, 0.65)';
+                ctx.shadowOffsetY = 12;
+
+                if (this.isBomb) {
+                    this.drawRealisticBomb();
+                } else {
+                    this.drawRealisticFruit();
+                }
+                ctx.restore();
+            }
+
+            drawRealisticBomb() {
+                // 1. 扭曲編織導火線
+                ctx.beginPath();
+                ctx.moveTo(0, -this.radius + 3);
+                ctx.bezierCurveTo(8, -this.radius - 10, 18, -this.radius - 6, 14, -this.radius - 20);
+                ctx.strokeStyle = '#9e8e78';
+                ctx.lineWidth = 3.5;
+                ctx.stroke();
+
+                // 2. 引信燃燒動態火花
+                ctx.shadowBlur = 15;
+                ctx.shadowColor = '#ff6d00';
+                ctx.beginPath();
+                ctx.arc(14, -this.radius - 20, Math.random() * 3 + 4, 0, Math.PI * 2);
+                ctx.fillStyle = Math.sin(this.bombPulse * 3) > 0 ? '#ffeb3b' : '#ff3d00';
+                ctx.fill();
+                ctx.shadowBlur = 0; // 重置陰影避免影響球體
+
+                // 3. 金屬固定的火山口底座
+                let capGrad = ctx.createLinearGradient(-6, -this.radius, 6, -this.radius);
+                capGrad.addColorStop(0, '#757575');
+                capGrad.addColorStop(0.5, '#e0e0e0');
+                capGrad.addColorStop(1, '#424242');
+                ctx.fillStyle = capGrad;
+                ctx.fillRect(-7, -this.radius - 2, 14, 5);
+
+                // 4. 炸彈主體 (精緻球體金屬反光)
+                let bombGrad = ctx.createRadialGradient(-this.radius/3, -this.radius/3, 1, 0, 0, this.radius);
+                bombGrad.addColorStop(0, '#616161');
+                bombGrad.addColorStop(0.2, '#37474f');
+                bombGrad.addColorStop(0.7, '#212121');
+                bombGrad.addColorStop(1, '#050c0f');
+
+                ctx.beginPath();
+                ctx.arc(0, 0, this.radius, 0, Math.PI * 2);
+                ctx.fillStyle = bombGrad;
+                ctx.fill();
+
+                // 5. 紅色 LED 警示呼吸燈
+                let ledOpacity = (Math.sin(this.bombPulse) + 1) / 2;
+                ctx.save();
+                ctx.shadowBlur = ledOpacity * 20;
+                ctx.shadowColor = '#ff1744';
+                ctx.beginPath();
+                ctx.arc(0, 4, 4.5, 0, Math.PI * 2);
+                ctx.fillStyle = `rgba(255, 23, 68, ${0.3 + ledOpacity * 0.7})`;
+                ctx.fill();
+                ctx.restore();
+            }
+
+            drawRealisticFruit() {
+                const colors = [
+                    { skin: '#144d17', skinLight: '#388e3c', meat: '#c62828', meatLight: '#ff5252', juice: '#e53935' }, // 西瓜
+                    { skin: '#d84315', skinLight: '#ff8f00', meat: '#ef6c00', meatLight: '#ffe082', juice: '#ff9100' }, // 柳橙
+                    { skin: '#9a0f0f', skinLight: '#ff4444', meat: '#f9f9db', meatLight: '#ffffff', juice: '#fff9c4' }, // 蘋果
+                    { skin: '#c49000', skinLight: '#ffee55', meat: '#fffde7', meatLight: '#ffffff', juice: '#fffde7' }  // 香蕉
+                ][this.typeIndex];
+
+                if (!this.sliced) {
+                    // --- 完整立體水果型態 ---
+                    ctx.save();
+                    
+                    if (this.typeIndex === 3) { // 香蕉特殊彎曲外型
+                        this.drawWholeBanana(colors);
+                    } else if (this.typeIndex === 2) { // 蘋果愛心微凹外型
+                        this.drawWholeApple(colors);
+                    } else { // 西瓜、柳橙球體外型
+                        let grad = ctx.createRadialGradient(-this.radius/3, -this.radius/3, this.radius/6, 0, 0, this.radius);
+                        grad.addColorStop(0, colors.skinLight);
+                        grad.addColorStop(0.75, colors.skin);
+                        grad.addColorStop(1, '#0b260d');
+                        ctx.beginPath(); ctx.arc(0, 0, this.radius, 0, Math.PI * 2);
+                        ctx.fillStyle = grad; ctx.fill();
+
+                        if (this.typeIndex === 0) { // 西瓜逼真波浪斑紋
+                            ctx.strokeStyle = '#09240b'; ctx.lineWidth = 3.5;
+                            ctx.lineCap = 'round';
+                            for (let r = -2; r <= 2; r++) {
+                                ctx.beginPath();
+                                for (let yDeg = -this.radius; yDeg <= this.radius; yDeg += 4) {
+                                    let waveX = r * 7 + Math.sin(yDeg * 0.1) * 3;
+                                    let dist = Math.sqrt(waveX*waveX + yDeg*yDeg);
+                                    if (dist < this.radius - 2) {
+                                        if (yDeg === -this.radius) ctx.moveTo(waveX, yDeg);
+                                        else ctx.lineTo(waveX, yDeg);
+                                    }
+                                }
+                                ctx.stroke();
+                            }
+                        } else if (this.typeIndex === 1) { // 柳橙皮孔打點紋理
+                            ctx.fillStyle = 'rgba(230,81,0,0.4)';
+                            for (let i = 0; i < 35; i++) {
+                                let angle = Math.random() * Math.PI * 2;
+                                let len = Math.random() * (this.radius - 3);
+                                ctx.fillRect(Math.cos(angle)*len, Math.sin(angle)*len, 1.5, 1.5);
+                            }
+                        }
+                    }
+                    ctx.restore();
+                } else {
+                    // --- 逼真水果剖面 ---
+                    ctx.save();
+                    ctx.rotate(this.sliceAngle);
+                    this.drawHalfSection(-8, colors, false); // 左半果肉
+                    this.drawHalfSection(8, colors, true);  // 右半果肉
+                    ctx.restore();
+                }
+            }
+
+            drawWholeApple(colors) {
+                // 蘋果梗
+                ctx.beginPath(); ctx.moveTo(0, 0); ctx.quadraticCurveTo(-4, -this.radius - 6, -8, -this.radius - 4);
+                ctx.strokeStyle = '#4e342e'; ctx.lineWidth = 2.5; ctx.stroke();
+                
+                // 愛心微凹球體
+                let grad = ctx.createRadialGradient(-5, -5, 5, 0, 0, this.radius);
+                grad.addColorStop(0, colors.skinLight); grad.addColorStop(0.8, colors.skin); grad.addColorStop(1, '#3e0000');
+                ctx.fillStyle = grad;
+                
+                ctx.beginPath();
+                ctx.moveTo(0, -this.radius + 5);
+                ctx.bezierCurveTo(this.radius, -this.radius - 2, this.radius, this.radius, 0, this.radius - 2);
+                ctx.bezierCurveTo(-this.radius, this.radius, -this.radius, -this.radius - 2, 0, -this.radius + 5);
+                ctx.fill();
+            }
+
+            drawWholeBanana(colors) {
+                // 彎曲香蕉外型
+                let grad = ctx.createLinearGradient(-this.radius, -this.radius/2, this.radius, this.radius/2);
+                grad.addColorStop(0, '#5d4037'); // 蕉尖
+                grad.addColorStop(0.2, colors.skinLight);
+                grad.addColorStop(0.8, colors.skin);
+                grad.addColorStop(1, '#3e2723'); // 蕉柄
+
+                ctx.fillStyle = grad;
+                ctx.beginPath();
+                ctx.moveTo(-this.radius, -5);
+                ctx.quadraticCurveTo(0, this.radius, this.radius, -this.radius + 12); // 下弧
+                ctx.quadraticCurveTo(0, this.radius - 14, -this.radius, -5); // 上弧
+                ctx.fill();
+
+                // 香蕉黑斑稜線
+                ctx.strokeStyle = 'rgba(78,52,46,0.3)'; ctx.lineWidth = 2;
+                ctx.beginPath(); ctx.moveTo(-this.radius, -5);
+                ctx.quadraticCurveTo(0, this.radius - 6, this.radius, -this.radius + 12);
+                ctx.stroke();
+            }
+
+            drawHalfSection(offsetX, colors, isRight = false) {
+                ctx.save();
+                ctx.translate(offsetX, 0);
+
+                if (this.typeIndex === 3) { // 香蕉切開剖面較小
+                    ctx.beginPath();
+                    ctx.arc(0, 0, this.radius * 0.6, isRight ? -Math.PI/2 : Math.PI/2, isRight ? Math.PI/2 : Math.PI*1.5);
+                    ctx.fillStyle = colors.skin; ctx.fill();
+                    ctx.beginPath();
+                    ctx.arc(0, 0, this.radius * 0.5, isRight ? -Math.PI/2 : Math.PI/2, isRight ? Math.PI/2 : Math.PI*1.5);
+                    ctx.fillStyle = colors.meat; ctx.fill();
+                    ctx.restore();
+                    return;
+                }
+
+                // 1. 外皮層
+                ctx.beginPath();
+                ctx.arc(0, 0, this.radius, isRight ? -Math.PI/2 : Math.PI/2, isRight ? Math.PI/2 : Math.PI*1.5);
+                ctx.fillStyle = colors.skin;
+                ctx.fill();
+
+                // 2. 果肉層 (微幅內縮留出白瓤/果皮厚度)
+                let innerRadius = this.radius * (this.typeIndex === 0 ? 0.84 : 0.88);
+                ctx.beginPath();
+                ctx.arc(0, 0, innerRadius, isRight ? -Math.PI/2 : Math.PI/2, isRight ? Math.PI/2 : Math.PI*1.5);
+                let meatGrad = ctx.createRadialGradient(0, 0, 2, 0, 0, innerRadius);
+                meatGrad.addColorStop(0, colors.meatLight);
+                meatGrad.addColorStop(1, colors.meat);
+                ctx.fillStyle = meatGrad;
+                ctx.fill();
+
+                // 3. 高仿真內部紋理
+                if (this.typeIndex === 0) { // 西瓜子與經典維管束
+                    ctx.fillStyle = '#111111';
+                    ctx.strokeStyle = 'rgba(0,0,0,0.15)'; ctx.lineWidth = 1.5;
+                    // 維管束微弱線條
+                    ctx.beginPath(); ctx.arc(0,0, innerRadius * 0.7, isRight ? -Math.PI/2 : Math.PI/2, isRight ? Math.PI/2 : Math.PI*1.5); ctx.stroke();
+                    // 點綴水滴狀西瓜子
+                    for (let angle = 0.3; angle < Math.PI - 0.3; angle += 0.5) {
+                        let curAngle = isRight ? angle - Math.PI/2 : angle + Math.PI/2;
+                        let sx = Math.cos(curAngle) * (innerRadius * 0.55);
+                        let sy = Math.sin(curAngle) * (innerRadius * 0.55);
+                        ctx.save(); ctx.translate(sx, sy); ctx.rotate(curAngle);
+                        ctx.beginPath(); ctx.moveTo(0, -3); ctx.bezierCurveTo(2, 1, 2, 3, 0, 3); ctx.bezierCurveTo(-2, 3, -2, 1, 0, -3); ctx.fill();
+                        ctx.restore();
+                    }
+                } else if (this.typeIndex === 1) { // 柳橙瓣膜剖面 (8等分放射狀果肉)
+                    ctx.strokeStyle = '#fff176'; ctx.lineWidth = 1.5;
+                    ctx.fillStyle = 'rgba(255,255,255,0.8)';
+                    // 中央白芯
+                    ctx.beginPath(); ctx.arc(0,0, 3, 0, Math.PI*2); ctx.fill();
+                    
+                    for (let angle = 0; angle <= Math.PI; angle += Math.PI / 6) {
+                        let curAngle = isRight ? angle - Math.PI/2 : angle + Math.PI/2;
+                        ctx.beginPath(); ctx.moveTo(0, 0);
+                        ctx.lineTo(Math.cos(curAngle) * innerRadius, Math.sin(curAngle) * innerRadius);
+                        ctx.stroke();
+                    }
+                } else if (this.typeIndex === 2) { // 蘋果半透明微黃核心
+                    ctx.fillStyle = '#e0e2b6';
+                    ctx.beginPath();
+                    ctx.ellipse(isRight ? 3 : -3, 0, 5, 8, isRight?0.3:-0.3, 0, Math.PI * 2);
+                    ctx.fill();
+                    // 核心中的深褐蘋果籽
+                    ctx.fillStyle = '#3e2723'; ctx.beginPath();
+                    ctx.arc(isRight ? 2 : -4, -2, 1.8, 0, Math.PI*2); ctx.fill();
+                }
+                ctx.restore();
+            }
+        }
+
+        // 高動態水花粒子效果
+        class JuiceParticle {
+            constructor(x, y, color) {
+                this.x = x; this.y = y; this.color = color;
+                this.radius = Math.random() * 4.5 + 1.5;
+                this.speedX = (Math.random() - 0.5) * 11;
+                this.speedY = (Math.random() - 0.5) * 11;
+                this.alpha = 1;
+                this.decay = Math.random() * 0.022 + 0.016;
+            }
+            update() {
+                this.x += this.speedX; this.y += this.speedY;
+                this.speedY += 0.16; // 粒子微重力拋物線下墜
+                this.alpha -= this.decay;
+            }
+            draw() {
+                ctx.save();
+                ctx.globalAlpha = this.alpha;
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, this.radius, 0, Math.PI * 2);
+                ctx.fillStyle = this.color;
+                ctx.fill();
+                ctx.restore();
+            }
+        }
+
+        function startSpawning() {
+            clearInterval(spawnTimerId);
+            const interval = levelSettings[currentLevel].spawnInterval;
+            
+            spawnTimerId = setInterval(() => {
+                if (!gameActive) return;
+
+                if (spawnQueue.length > 0) {
+                    let count = (Math.random() > 0.55 && spawnQueue.length >= 2) ? 2 : 1;
+                    // 後期關卡有機率一次噴出三個物件
+                    if(currentLevel >= 4 && Math.random() > 0.75) count = Math.min(3, spawnQueue.length); 
+
+                    for(let i=0; i < count; i++) {
+                        if(spawnQueue.length > 0) {
+                            activeItems.push(new GameObject(spawnQueue.shift()));
+                        }
+                    }
+                }
+            }, interval);
+        }
+
+        function checkSliceCollision(x1, y1, x2, y2) {
+            for (let item of activeItems) {
+                if (item.sliced) continue;
+
+                const dist = distToSegment({x: item.x, y: item.y}, {x: x1, y: y1}, {x: x2, y: y2});
+                if (dist < item.radius) {
+                    if (item.isBomb) {
+                        endGameWithFailure("⚠️ 💥 你切到了高爆金屬炸彈！");
+                        return;
+                    } else {
+                        item.sliced = true;
+                        item.sliceAngle = Math.atan2(y2 - y1, x2 - x1);
+                        item.speedX += (Math.random() - 0.5) * 6.5; // 切開後朝兩側拋射
+                        
+                        const juiceColors = ['#d32f2f', '#ff9100', '#fff59d', '#fffde7'];
+                        const points = [1, 1, 1, 2]; // 部分高難度水果(例如香蕉)得2分
+                        
+                        score += points[item.typeIndex];
+                        fruitsLeftInLevel--;
+                        updateUI();
+
+                        // 噴濺出大量剔透粒子
+                        for (let i = 0; i < 22; i++) {
+                            juiceParticles.push(new JuiceParticle(item.x, item.y, juiceColors[item.typeIndex]));
+                        }
+                        checkLevelProgress();
+                    }
+                }
+            }
+        }
+
+        function distToSegment(p, v, w) {
+            const l2 = (v.x - w.x)**2 + (v.y - w.y)**2;
+            if (l2 === 0) return Math.sqrt((p.x - v.x)**2 + (p.y - v.y)**2);
+            let t = ((p.x - v.x) * (w.x - v.x) + (p.y - v.y) * (w.y - v.y)) / l2;
+            t = Math.max(0, Math.min(1, t));
+            return Math.sqrt((p.x - (v.x + t * (w.x - v.x)))**2 + (p.y - (v.y + t * (w.y - v.y)))**2);
+        }
+
+        function checkLevelProgress() {
+            const config = levelSettings[currentLevel];
+            if (fruitsLeftInLevel <= 0 && activeItems.filter(i => !i.isBomb && !i.sliced).length === 0) {
+                if (score >= config.targetScore) {
+                    advanceToNextLevel();
+                } else {
+                    endGameWithFailure(`本關水果已丟完！你的得分(${score}分)未達到過關目標(${config.targetScore}分)。`);
+                }
+            }
+        }
+
+        function updateUI() {
+            const config = levelSettings[currentLevel];
+            document.getElementById('score-board').innerText = `SCORE: ${score}`;
+            document.getElementById('level-board').innerText = `關卡 ${currentLevel} / 5`;
+            document.getElementById('timer-board').innerText = `TIME: ${timeLeft}s`;
+            document.getElementById('status-board').innerHTML = `本關過關目標: ${config.targetScore} 分<br>剩餘水果總數: ${Math.max(0, fruitsLeftInLevel)}`;
+        }
+
+        function startTimer() {
+            clearInterval(timerId);
+            timerId = setInterval(() => {
+                if (gameActive) {
+                    timeLeft--;
+                    updateUI();
+                    if (timeLeft <= 0) {
+                        const config = levelSettings[currentLevel];
+                        if (score >= config.targetScore) {
+                            advanceToNextLevel();
+                        } else {
+                            endGameWithFailure("時間到了！分數不足，挑戰失敗。");
+                        }
+                    }
+                }
+            }, 1000);
+        }
+
+        function advanceToNextLevel() {
+            gameActive = false;
+            clearInterval(spawnTimerId);
+            clearInterval(timerId);
+
+            if (currentLevel < 5) {
+                currentLevel++;
+                document.getElementById('next-level-desc').innerText = `幹得好！即將前往第 ${currentLevel} 關。注意：擬真水果與高光炸彈的投放總量將大幅增加！`;
+                document.getElementById('next-level-overlay').classList.remove('hidden');
+            } else {
+                document.getElementById('win-overlay').classList.remove('hidden');
+            }
+        }
+
+        function startNextLevel() {
+            document.getElementById('next-level-overlay').classList.add('hidden');
+            setupLevel(currentLevel);
+        }
+
+        function endGameWithFailure(reason) {
+            gameActive = false;
+            clearInterval(spawnTimerId);
+            clearInterval(timerId);
+            document.getElementById('game-over-reason').innerText = reason;
+            document.getElementById('game-over-overlay').classList.remove('hidden');
+        }
+
+        function startGame() {
+            document.getElementById('start-overlay').classList.add('hidden');
+            currentLevel = 1;
+            setupLevel(currentLevel);
+        }
+
+        function restartGame() {
+            document.getElementById('game-over-overlay').classList.add('hidden');
+            document.getElementById('win-overlay').classList.add('hidden');
+            currentLevel = 1;
+            setupLevel(currentLevel);
+        }
+
+        function setupLevel(lvl) {
+            score = (lvl === 1) ? 0 : score; 
+            timeLeft = 45;
+            activeItems = [];
+            juiceParticles = [];
+            bladeTrails = [];
+            
+            initLevelQueue();
+            gameActive = true;
+            
+            updateUI();
+            startSpawning();
+            startTimer();
+        }
+
+        // 動畫物理主循環 (FPS Loop)
+        function gameAnimationLoop() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            // 1. 繪製與更新水果/炸彈
+            for (let i = activeItems.length - 1; i >= 0; i--) {
+                const item = activeItems[i];
+                item.update();
+                item.draw();
+
+                // 掉落出視窗下方
+                if (item.y > canvas.height + 150) {
+                    if (!item.isBomb && !item.sliced) {
+                        fruitsLeftInLevel--;
+                        updateUI();
+                    }
+                    activeItems.splice(i, 1);
+                    if (gameActive) checkLevelProgress();
+                }
+            }
+
+            // 2. 更新水花噴濺粒子
+            for (let i = juiceParticles.length - 1; i >= 0; i--) {
+                const p = juiceParticles[i];
+                p.update();
+                p.draw();
+                if (p.alpha <= 0) juiceParticles.splice(i, 1);
+            }
+
+            // 3. 渲染極光發光斬擊線 (Neon Slash)
+            if (bladeTrails.length > 1) {
+                ctx.save();
+                ctx.beginPath();
+                ctx.moveTo(bladeTrails[0].x, bladeTrails[0].y);
+                for (let i = 1; i < bladeTrails.length; i++) {
+                    ctx.lineTo(bladeTrails[i].x, bladeTrails[i].y);
+                }
+                ctx.strokeStyle = 'rgba(255, 255, 255, 0.95)';
+                ctx.lineWidth = 6.5;
+                ctx.lineCap = 'round';
+                ctx.lineJoin = 'round';
+                
+                ctx.shadowBlur = 14;
+                ctx.shadowColor = '#00e5ff'; // 青藍色極光特效
+                ctx.stroke();
+                ctx.restore();
+
+                bladeTrails.forEach(t => t.age += 1);
+                bladeTrails = bladeTrails.filter(t => t.age < 9);
+            }
+
+            requestAnimationFrame(gameAnimationLoop);
+        }
+
+        gameAnimationLoop();
+    </script>
+</body>
+</html>
